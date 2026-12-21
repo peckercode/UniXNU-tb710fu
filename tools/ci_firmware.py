@@ -91,6 +91,8 @@ def main():
                         help='build with the opt-in UFS publication chain (TB710FU_ENABLE_UFS=1)')
     parser.add_argument('--lzma', action='store_true',
                         help='apply the DarwinBoot LZMA kernel patch and build that loader variant')
+    parser.add_argument('--release', action='store_true',
+                        help='build the RELEASE firmware variant (no ASSERT/CpuDeadLoop paths)')
     args = parser.parse_args()
     source, uefi = ROOT / '.work/UniXNU', ROOT / '.work/uefi-sheng'
     output = ROOT / '.work/firmware-artifacts'
@@ -204,9 +206,17 @@ def main():
         # modules because the gate in tb710fu.dsc is off.
         board_view = uefi / 'Binaries/tb710fu'
         board_view.mkdir(parents=True, exist_ok=True)
-    command(driver + ['build', 'firmware', '--uefi', str(uefi), '--target', 'DEBUG', '-j', '3'] + common, source, output / 'build-firmware.log')
-    fd = uefi / 'Build/tb710fuPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd'
+    fw_target = 'RELEASE' if args.release else 'DEBUG'
+    command(driver + ['build', 'firmware', '--uefi', str(uefi), '--target', fw_target, '-j', '3'] + common, source, output / 'build-firmware.log')
+    fd = uefi / ('Build/tb710fuPkg/' + fw_target + '_CLANGPDB/FV/SILICIUM_UEFI.fd')
     data = fd.read_bytes()
+    # RELEASE usually emits a smaller FV than DEBUG. The boot carrier's BootShim
+    # hardcodes a 192 + 0x300000 payload, so pad the FD back to the reviewed
+    # 3 MiB layout; the FV header still declares its own length and UEFI ignores
+    # the trailing padding.
+    if len(data) < 0x300000:
+        data = data + bytes(0x300000 - len(data))
+        fd.write_bytes(data)
     if len(data) != 0x300000:
         raise SystemExit('FD size does not match the reviewed 3 MiB layout')
     sys.path.insert(0, str(source / 'scripts'))
@@ -258,7 +268,7 @@ def main():
                          and '1b64af87-8415-4b57-9b16-680d70913b9f' in parsed['file_guids'])
         if not lzma_verified:
             raise SystemExit('LZMA DarwinBoot patch did not reach the built firmware volume')
-    report = {'stage': 'firmware-built', 'target': 'AARCH64 DEBUG CLANGPDB',
+    report = {'stage': 'firmware-built', 'target': 'AARCH64 ' + fw_target + ' CLANGPDB',
               'device_source_commit': os.environ.get('GITHUB_SHA') or subprocess.check_output(
                   ['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip(),
               'uefi_source_commit': LOCK['uefi']['commit'], 'framework_commit': LOCK['unixnu']['commit'],
