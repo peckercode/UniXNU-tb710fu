@@ -45,9 +45,16 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential clang lld mtools device-tree-compiler nasm acpica-tools uuid-dev
+            build-essential clang lld llvm mtools device-tree-compiler nasm acpica-tools uuid-dev
+          LLVM_BIN="$(ls -d /usr/lib/llvm-*/bin 2>/dev/null | sort -V | tail -1)"
+          echo "LLVM_BIN=$LLVM_BIN"
+          echo "$LLVM_BIN" >> "$GITHUB_PATH"
+          for t in llvm-lib llvm-ar llvm-objcopy llvm-nm llvm-strip llvm-ranlib llvm-rc llvm-readelf; do
+            if [ -x "$LLVM_BIN/$t" ]; then sudo ln -sf "$LLVM_BIN/$t" "/usr/local/bin/$t"; fi
+          done
+          export PATH="$LLVM_BIN:$PATH"
+          command -v llvm-lib && command -v clang && command -v ld.lld
           clang --version | head -1
-          ld.lld --version | head -1
       - name: Build RELEASE LZMA-capable firmware and verify nested modules
         env:
           GITHUB_TOKEN: ${{ github.token }}
