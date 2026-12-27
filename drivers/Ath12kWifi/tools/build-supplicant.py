@@ -11,6 +11,21 @@ import shlex
 import shutil
 import subprocess
 
+
+def verify_arm64e(path):
+    """Xcode 26.6 的 lipo 不再接受 -verify_arch <arch> <file>；用 -archs 判定，失败时回退 otool。"""
+    try:
+        archs = subprocess.check_output(["lipo", "-archs", str(path)], text=True,
+                                        stderr=subprocess.DEVNULL).split()
+    except subprocess.CalledProcessError:
+        subprocess.run(["otool", "-arch", "arm64e", "-hv", str(path)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    if "arm64e" not in archs:
+        raise SystemExit(f"{path}: arm64e missing (archs={archs})")
+
+
+
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--target", choices=("host", "ios", "macos"), default="ios")
@@ -63,13 +78,13 @@ if args.target in ("ios", "macos"):
             for goal in ("build_generated", "libcrypto.a"):
                 subprocess.run(["make", "-s", f"-j{args.jobs}", "CNF_CFLAGS=-arch arm64e",
                                 goal], cwd=source, env=env, check=True)
-            subprocess.run(["lipo", "-verify_arch", "arm64e", source / lib.name], check=True)
+            verify_arm64e(source / lib.name)
             stage = base / "static"
             stage.mkdir()
             shutil.copytree(source / "include/openssl", stage / "include/openssl")
             shutil.copyfile(source / lib.name, stage / lib.name)
             stage.rename(crypto)
-    subprocess.run(["lipo", "-verify_arch", "arm64e", lib], check=True)
+    verify_arm64e(lib)
     flags.append("-I" + str(crypto / "include"))
     link.append("-L" + str(crypto))
     crypto_sha = hashlib.sha256(lib.read_bytes()).hexdigest()
@@ -104,3 +119,4 @@ shutil.copy2(root / "out/wpa-src/wpa_supplicant/wpa_supplicant", binary)
     "prepare_script_sha256": hashlib.sha256((root / "tools/prepare-supplicant.py").read_bytes()).hexdigest(),
 }, indent=2) + "\n")
 print(f"built {args.target} native supplicant: {binary}")
+
